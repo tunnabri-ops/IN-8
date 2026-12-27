@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IN-8 — Agent Inbox</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f7f9; --card:#fff; --text:#16181d; --muted:#6b7280; --line:#e3e6eb; --accent:#2563eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#101216; --card:#1a1d23; --text:#eef0f4; --muted:#9aa3b2; --line:#2a2f38; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  header { position:sticky; top:0; background:var(--bg); padding:14px 16px 8px; border-bottom:1px solid var(--line); z-index:2; }
+  h1 { font-size:19px; margin:0 0 8px; }
+  h1 small { color:var(--muted); font-weight:400; font-size:13px; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; }
+  .chip { border:1px solid var(--line); background:var(--card); color:var(--text); border-radius:999px; padding:4px 11px; font-size:13px; cursor:pointer; }
+  .chip.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  main { max-width:760px; margin:0 auto; padding:12px 12px 40px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-bottom:10px; cursor:pointer; }
+  .row { display:flex; align-items:center; gap:8px; }
+  .badge { font-size:11px; font-weight:700; letter-spacing:.04em; padding:2px 8px; border-radius:999px; color:#fff; }
+  .waiting{background:#d97706}.error{background:#dc2626}.running{background:#2563eb}.idle{background:#6b7280}.done{background:#059669}
+  .id { font-family:ui-monospace, monospace; font-size:12.5px; color:var(--muted); }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--accent); flex:none; }
+  .title { font-weight:600; margin:6px 0 2px; }
+  .summary { color:var(--muted); font-size:13.5px; }
+  .detail { display:none; margin-top:10px; border-top:1px solid var(--line); padding-top:10px; cursor:default; }
+  .card.open .detail { display:block; }
+  .msg { margin:8px 0; white-space:pre-wrap; word-break:break-word; }
+  .msg b { text-transform:capitalize; font-size:12px; color:var(--muted); display:block; }
+  .reply { display:flex; gap:8px; margin-top:12px; }
+  .reply input { flex:1; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--text); font-size:15px; min-width:0; }
+  .reply button { background:var(--accent); color:#fff; border:0; border-radius:10px; padding:0 16px; font-size:15px; cursor:pointer; }
+  .queued { color:var(--muted); font-size:13px; margin-top:6px; }
+  .empty { text-align:center; color:var(--muted); padding:48px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>IN-8 <small id="counts">agent inbox</small></h1>
+  <div class="chips" id="chips"></div>
+</header>
+<main id="list"><p class="empty">Loading…</p></main>
+<script>
+const STATES = ['all', 'waiting', 'error', 'running', 'idle', 'done'];
+let filter = 'all';
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function load() {
+  const q = filter === 'all' ? '' : '?state=' + filter;
+  const data = await (await fetch('/api/sessions' + q)).json();
+  document.getElementById('counts').textContent =
+    Object.entries(data.counts).map(([k, v]) => k + ' ' + v).join(' · ');
+  document.getElementById('chips').innerHTML = STATES.map((s) =>
+    '<button class="chip' + (s === filter ? ' on' : '') + '" data-state="' + s + '">' + s + '</button>').join('');
+  const list = document.getElementById('list');
+  if (!data.items.length) { list.innerHTML = '<p class="empty">No sessions here.</p>'; return; }
+  list.innerHTML = data.items.map((item) =>
+    '<article class="card" data-id="' + esc(item.id) + '">' +
+      '<div class="row"><span class="badge ' + item.state + '">' + item.state.toUpperCase() + '</span>' +
+      '<span class="id">' + esc(item.id) + '</span>' + (item.read ? '' : '<span class="dot"></span>') +
+      (item.queuedReplies ? '<span class="id">' + item.queuedReplies + ' queued</span>' : '') + '</div>' +
+      '<div class="title">' + esc(item.title) + '</div>' +
+      '<div class="summary">' + esc(item.summary) + '</div>' +
+      '<div class="detail"></div>' +
+    '</article>').join('');
+}
+
+async function openCard(card) {
+  const detail = card.querySelector('.detail');
+  if (card.classList.contains('open')) { card.classList.remove('open'); return; }
+  const id = card.dataset.id;
+  const data = await (await fetch('/api/sessions/' + encodeURIComponent(id))).json();
+  detail.innerHTML =
+    data.messages.map((m) => '<div class="msg"><b>' + esc(m.role) + '</b>' + esc(m.text) + '</div>').join('') +
+    data.replies.map((r) => '<div class="queued">→ queued reply: ' + esc(r.text) + ' (' + esc(r.status) + ')</div>').join('') +
+    '<div class="reply"><input placeholder="Reply to this agent…" aria-label="Reply">' +
+    '<button>Send</button></div>';
+  card.classList.add('open');
+  const input = detail.querySelector('input');
+  const send = async () => {
+    if (!input.value.trim()) return;
+    await fetch('/api/reply', { method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ sessionId: id, text: input.value }) });
+    await load();
+  };
+  detail.querySelector('button').addEventListener('click', send);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
+  input.focus();
+}
+
+document.getElementById('chips').addEventListener('click', (e) => {
+  if (e.target.dataset.state) { filter = e.target.dataset.state; load(); }
+});
+document.getElementById('list').addEventListener('click', (e) => {
+  if (e.target.closest('.detail')) return;
+  const card = e.target.closest('.card');
+  if (card) openCard(card);
+});
+load();
+setInterval(() => { if (!document.querySelector('.card.open')) load(); }, 15000);
+</script>
+</body>
+</html>
