@@ -1,0 +1,3 @@
+user: Migrate the reporting tables to the new schema
+assistant: Backfill started for 4 tables.
+assistant: Error: duplicate key on report_daily_pkey during backfill, migration halted.
