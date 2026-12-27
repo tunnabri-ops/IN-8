@@ -1,0 +1,7 @@
+node_modules/
+sessions/
+outbox.jsonl
+.in8-state.json
+*.log
+!examples/sessions/*.log
+.DS_Store
